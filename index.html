@@ -182,6 +182,16 @@ function fmtETshort(iso){ if(!iso) return "—"; try{ const s=new Date(iso).toLo
 // LIVE_CLOCK_PATCH: ヘッダ「米国東部時間」を現在ET時刻のライブ表示にする（毎秒更新・データ配信とは独立）
 function tickETClock(){ try{ var s=new Date().toLocaleString("ja-JP",{timeZone:"America/New_York",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}); var el=document.getElementById("et"); if(el) el.textContent=s+" ET"; }catch(e){} }
 setInterval(tickETClock,1000); tickETClock();
+// STALE_PREVCLOSE_PATCH 2026-12-07：前回終値が「前の場の日」より古い時は値として使わない。
+// 前の場の日＝ETの今日より前の、いちばん新しい取引日。休みの表は NYSE の頁（2026年末〜2027年）。表に無い休みの時は「値なし」の側に倒れる。
+const NYSE_CLOSED=new Set(["2026-11-26","2026-12-25","2027-01-01","2027-01-18","2027-02-15","2027-03-26","2027-05-31","2027-06-18","2027-07-05","2027-09-06","2027-11-25","2027-12-24"]);
+function etDay(x){ const a={}; new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(x)).forEach(q=>{a[q.type]=q.value;}); return a.year+"-"+a.month+"-"+a.day; }
+function prevSessionDay(now){ const d=new Date(etDay(now)+"T12:00:00Z"); for(;;){ d.setUTCDate(d.getUTCDate()-1); const s=d.toISOString().slice(0,10), w=d.getUTCDay(); if(w!==0 && w!==6 && !NYSE_CLOSED.has(s)) return s; } }
+function hasLive(p){ return !!(p.mark_available && p.current_price!=null); }
+function prevUsable(p){ if(p.prev_close==null || !p.prev_close_at) return false; try{ return etDay(p.prev_close_at) >= prevSessionDay(Date.now()); }catch(e){ return false; } }
+function hasValue(p){ return hasLive(p) || prevUsable(p); }
+function noValue(p){ let s="日付不明"; try{ if(p.prev_close_at) s=etDay(p.prev_close_at).replace(/-/g,"/"); }catch(e){} return '<span class="muted">値なし（最後の値 '+s+'）</span>'; }
+const DASH='<span class="muted">—</span>';
 function bracketLive(p){
   const s1=share(p.sl1_qty,p.sl2_qty), s2=share(p.sl2_qty,p.sl1_qty);
   const P=[
@@ -197,6 +207,8 @@ function rowOf(p,label){
   if (p.mark_available && p.current_price!=null) {
     cur = money(p.current_price);
     ptime = p.price_at_utc ? fmtET(p.price_at_utc) : H(uju);
+  } else if (p.prev_close!=null && !prevUsable(p)) {
+    cur = H(noValue(p)); ptime = H(DASH);
   } else if (p.prev_close!=null) {
     // 価格が来ていない時は最後に受信した価格を「前回終値」として表示（sidecarが保持・全端末共通）
     cur = H(money(p.prev_close) + ' <span class="pc-prev">前回終値</span>');
@@ -205,8 +217,8 @@ function rowOf(p,label){
     cur = H(uju);
     ptime = H(uju);
   }
-  const upnl = (p.unrealized_pnl!=null) ? money(p.unrealized_pnl) : H(uju);
-  const uprate = (p.unrealized_pnl_rate!=null) ? Number(p.unrealized_pnl_rate).toFixed(2)+"%" : H(uju);
+  const upnl = !hasValue(p) ? H(DASH) : (p.unrealized_pnl!=null) ? money(p.unrealized_pnl) : H(uju);
+  const uprate = !hasValue(p) ? H(DASH) : (p.unrealized_pnl_rate!=null) ? Number(p.unrealized_pnl_rate).toFixed(2)+"%" : H(uju);
   return [
     H(tag(label)),
     H(`<b>${p.symbol}</b> <span class="muted">${p.tf}</span>`),
@@ -244,14 +256,16 @@ function rowHtmlOf(p,label){
   if (p.mark_available && p.current_price!=null) {
     cur = money(p.current_price);
     ptime = p.price_at_utc ? fmtETnoSuffix(p.price_at_utc) : uju;
+  } else if (p.prev_close!=null && !prevUsable(p)) {
+    cur = noValue(p); ptime = DASH;
   } else if (p.prev_close!=null) {
     cur = money(p.prev_close) + ' <span class="pc-prev">前回終値</span>';
     ptime = p.prev_close_at ? (fmtETnoSuffix(p.prev_close_at) + ' <span class="pc-prev">前回</span>') : uju;
   } else { cur = uju; ptime = uju; }
-  let upnl = uju;
-  if (p.unrealized_pnl!=null){ const v=Number(p.unrealized_pnl); const c=v>0?"#3fb950":(v<0?"#f85149":"inherit"); upnl='<span style="color:'+c+'">'+money(v)+'</span>'; }
-  let uprate = uju;
-  if (p.unrealized_pnl_rate!=null){ const rv=Number(p.unrealized_pnl_rate); const c=rv>0?"#3fb950":(rv<0?"#f85149":"inherit"); uprate='<span style="color:'+c+'">'+rv.toFixed(2)+'%</span>'; }
+  let upnl = hasValue(p) ? uju : DASH;
+  if (hasValue(p) && p.unrealized_pnl!=null){ const v=Number(p.unrealized_pnl); const c=v>0?"#3fb950":(v<0?"#f85149":"inherit"); upnl='<span style="color:'+c+'">'+money(v)+'</span>'; }
+  let uprate = hasValue(p) ? uju : DASH;
+  if (hasValue(p) && p.unrealized_pnl_rate!=null){ const rv=Number(p.unrealized_pnl_rate); const c=rv>0?"#3fb950":(rv<0?"#f85149":"inherit"); uprate='<span style="color:'+c+'">'+rv.toFixed(2)+'%</span>'; }
   return [
     tag(label),
     "<b>"+(p.symbol||"")+"</b> <span class=\"muted\">"+(p.tf||"")+"</span>",
@@ -453,6 +467,8 @@ function putUpnl(prefix, positions){
   const el=document.getElementById(prefix+"-upnl"); if(!el) return;
   const arr=Array.isArray(positions)?positions:[];
   let sum=0, any=false;
+  const miss=arr.filter(p=>!p || !hasValue(p) || p.unrealized_pnl==null).length;
+  if(miss>0){ el.textContent="値なし"; el.classList.add("muted"); el.style.color=""; return; }
   for(const p of arr){ if(p && p.unrealized_pnl!=null){ sum+=Number(p.unrealized_pnl); any=true; } }
   if(!any){ el.textContent="未受信"; el.classList.add("muted"); el.style.color=""; return; }
   el.classList.remove("muted");
@@ -471,6 +487,8 @@ function putValue(prefix, positions, cash){
   var eqEl=document.getElementById(prefix+"-equity");
   var arr=Array.isArray(positions)?positions:[];
   var mv=0, any=false;
+  var miss=arr.filter(function(p){ return !p || !hasValue(p); }).length;
+  if(miss>0){ if(mvEl) mvEl.textContent="値なし"; if(eqEl) eqEl.textContent="値なし"; return; }
   for(var i=0;i<arr.length;i++){ var p=arr[i]||{};
     var px=null;
     if(p.mark_available && p.current_price!=null) px=Number(p.current_price);   // ライブ価格優先
