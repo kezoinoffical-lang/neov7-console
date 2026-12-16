@@ -194,11 +194,15 @@ function noValue(p){ let s="日付不明"; try{ if(p.prev_close_at) s=etDay(p.pr
 const DASH='<span class="muted">—</span>';
 function bracketLive(p){
   const s1=share(p.sl1_qty,p.sl2_qty), s2=share(p.sl2_qty,p.sl1_qty);
+  // LEG_NOT_SUBMITTED_PATCH 2026-12-16：右(Shadow)の2組目のように注文がまだ出ていない脚は値でなく「未発注」と出す（予定の値は title に）。
+  const leg=(n,v,sh,st)=> st==="NOT_SUBMITTED"
+    ? `<span title="未発注（予定 ${v==null?"未定":money(v)}）">${n} <span class="muted">未発注</span><span class="u">(${sh})</span></span>`
+    : `<span title="${v}">${n} ${money(v)}<span class="u">(${sh})</span></span>`;
   const P=[
-    `<span title="${p.sl1}">SL1 ${money(p.sl1)}<span class="u">(${s1})</span></span>`,
-    `<span title="${p.sl2}">SL2 ${money(p.sl2)}<span class="u">(${s2})</span></span>`,
-    `<span title="${p.tp1}">T1 ${money(p.tp1)}<span class="u">(${s1})</span></span>`,
-    `<span title="${p.tp2}">T2 ${money(p.tp2)}<span class="u">(${s2})</span></span>`,
+    leg("SL1",p.sl1,s1,p.sl1_state),
+    leg("SL2",p.sl2,s2,p.sl2_state),
+    leg("T1",p.tp1,s1,p.tp1_state),
+    leg("T2",p.tp2,s2,p.tp2_state),
   ];
   return `<div class="bracket">${P.join("")}</div>`;
 }
