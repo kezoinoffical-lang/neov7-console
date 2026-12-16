@@ -145,6 +145,9 @@
     <div class="kpi"><div class="l"><span class="best">最重要</span>勝率</div><div class="v" id="s-win">受信待ち</div></div>
     <div class="kpi"><div class="l">決済件数</div><div class="v" id="s-closed">受信待ち</div></div>
     <div class="kpi"><div class="l">保有件数</div><div class="v" id="s-hold">—</div></div>
+    <!-- SHADOW_BRACKET_STATS_VIEW 2026-12-16：右のブラケット1・2の勝率（今の勝率の欄とは別。勝ち＝その組の手数料前の損益が正） -->
+    <div class="kpi"><div class="l">B1勝率（ブラケット1）</div><div class="v muted" id="s-b1">受信待ち</div></div>
+    <div class="kpi"><div class="l">B2勝率（ブラケット2）</div><div class="v muted" id="s-b2">受信待ち</div></div>
   </div></div>
 </div>
 <!-- ADD: ベンチマーク（対QQQ）区画。既存カードの直後に追加。データは render(d) 内の d.benchmark から。折りたたみ対応（初期は開）。 -->
@@ -646,6 +649,8 @@ function render(d){
     // 資金メトリクス（現金・実現損益・勝率・決済件数）を反映
     putMetrics("g", d.strategy && d.strategy.gsbt   ? d.strategy.gsbt.metrics   : null);
     putMetrics("s", d.strategy && d.strategy.shadow ? d.strategy.shadow.metrics : null);
+    // SHADOW_BRACKET_STATS_VIEW 2026-12-16：サイドカーの bracket_stats（記録 bracket_results.jsonl）から B1・B2 の勝率と件数
+    (function(bs){ const f=(id,x)=>{ const el=document.getElementById(id); if(!el) return; if(!bs||!x){ el.className="v muted"; el.textContent="受信待ち"; return; } el.className="v"; el.title = x.count ? ("損益(手数料前) $"+Number(x.gross_pnl).toFixed(2)) : ""; el.innerHTML = x.count ? (Number(x.win_rate_pct).toFixed(2)+"%<span class=\"u\" style=\"font-size:12px;margin-left:6px\">"+x.wins+"勝"+x.losses+"敗・"+x.count+"件</span>") : "<span class=\"muted\">0件</span>"; }; f("s-b1", bs&&bs.b1); f("s-b2", bs&&bs.b2); })(d.strategy && d.strategy.shadow ? d.strategy.shadow.bracket_stats : null);
     // 含み損益カード＝各建玉のunrealized_pnlを合計（metricsに合計が無いため建玉から算出）
     putUpnl("g", d.strategy && d.strategy.gsbt   ? d.strategy.gsbt.live_positions   : null);
     putUpnl("s", d.strategy && d.strategy.shadow ? d.strategy.shadow.live_positions : null);
