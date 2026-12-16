@@ -192,7 +192,17 @@ function prevUsable(p){ if(p.prev_close==null || !p.prev_close_at) return false;
 function hasValue(p){ return hasLive(p) || prevUsable(p); }
 function noValue(p){ let s="日付不明"; try{ if(p.prev_close_at) s=etDay(p.prev_close_at).replace(/-/g,"/"); }catch(e){} return '<span class="muted">値なし（最後の値 '+s+'）</span>'; }
 const DASH='<span class="muted">—</span>';
+// SHADOW_BRACKET_VIEW_PATCH 2026-12-16（Zeek「ブラケット1、ブラケット2として表示」）：右(Shadow)は q1 だけ買ってブラケット1（利確の指値＋損切り）を出し、
+// T1 で利確した時だけ q2 を買い足してブラケット2（利確の指値＋追従の損切り）を出す作り（integrity_v3d4 の t1・add）。出ている組だけを出す。
+function bracketShadow(p){
+  const st="grid-column:1/-1";
+  const b=[];
+  if(p.tp1_state==="LIVE"||p.sl1_state==="LIVE") b.push(`<span style="${st}" title="1組目">ブラケット1　${p.tp1_qty??p.sl1_qty??""}株　利確 ${money(p.tp1)}　損切 ${money(p.sl1)}</span>`);
+  if(p.tp2_state==="LIVE"||p.sl2_state==="LIVE") b.push(`<span style="${st}" title="T1 で利確した後に買い足した2組目">ブラケット2　${p.tp2_qty??p.sl2_qty??""}株　利確 ${money(p.tp2)}　追従損切 ${money(p.sl2)}</span>`);
+  return b.length ? `<div class="bracket">${b.join("")}</div>` : DASH;
+}
 function bracketLive(p){
+  if(String(p.trade_id||"").startsWith("SHADOW") && (p.tp1_state!=null||p.sl1_state!=null)) return bracketShadow(p);
   const s1=share(p.sl1_qty,p.sl2_qty), s2=share(p.sl2_qty,p.sl1_qty);
   // LEG_NOT_SUBMITTED_PATCH 2026-12-16：右(Shadow)の2組目のように注文がまだ出ていない脚は値でなく「未発注」と出す（予定の値は title に）。
   const leg=(n,v,sh,st)=> st==="NOT_SUBMITTED"
