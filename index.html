@@ -211,11 +211,23 @@ function bracketLive(p){
   const leg=(n,v,sh,st)=> st==="NOT_SUBMITTED"
     ? `<span title="未発注（予定 ${v==null?"未定":money(v)}）">${n} <span class="muted">未発注</span><span class="u">(${sh})</span></span>`
     : `<span title="${v}">${n} ${money(v)}<span class="u">(${sh})</span></span>`;
+  // LEFT_LEG_DONE_VIEW 2026-12-17（Zeek の画面で T1 が約定した後も「T1 $3.92 (66%)」のままで済んだ脚が分からない）：
+  // サイドカーの k_leg_state が「済」の脚は 決済価格・株数・時刻（ET）、「取消」の脚は「取消」と出す。欄が無ければ今まで通り。
+  const legDone=(n,k)=>{
+    const ls=p[k+"_leg_state"];
+    if(ls==="済"){
+      const at=p[k+"_done_at_utc"], q=p[k+"_done_qty"];
+      const tt=n+" 済："+(p[k+"_done_src"]||"")+(k==="tp1"&&p.tp1_done_bar_key?"・判定の足 "+p.tp1_done_bar_key:"")+(at?"・"+at:"・時刻不明");
+      return `<span title="${tt}">${n} <b>済</b> ${money(p[k+"_done_price"])}<span class="u">(${q==null?"":q+"株"}${at?" "+fmtETshort(at):""})</span></span>`;
+    }
+    if(ls==="取消") return `<span title="${n} 取消（同じ組の脚が約定した）">${n} <span class="muted">取消</span></span>`;
+    return null;
+  };
   const P=[
-    leg("SL1",p.sl1,s1,p.sl1_state),
-    leg("SL2",p.sl2,s2,p.sl2_state),
-    leg("T1",p.tp1,s1,p.tp1_state),
-    leg("T2",p.tp2,s2,p.tp2_state),
+    legDone("SL1","sl1") || leg("SL1",p.sl1,s1,p.sl1_state),
+    legDone("SL2","sl2") || leg("SL2",p.sl2,s2,p.sl2_state),
+    legDone("T1","tp1") || leg("T1",p.tp1,s1,p.tp1_state),
+    legDone("T2","tp2") || leg("T2",p.tp2,s2,p.tp2_state),
   ];
   return `<div class="bracket">${P.join("")}</div>`;
 }
@@ -240,11 +252,18 @@ function rowOf(p,label){
     H(tag(label)),
     H(`<b>${p.symbol}</b> <span class="muted">${p.tf}</span>`),
     p.direction==="short" ? "売建" : "買付",
-    p.remaining,
+    H(remHtml(p)),
     money(p.entry_price),
     cur, ptime, upnl, uprate,
     H(bracketLive(p)),
   ];
+}
+// LEFT_LEG_DONE_VIEW 2026-12-17：残数量に「元の何%か」を添える（サイドカーの original_qty・remaining_pct_of_original。無ければ数だけ）
+function remHtml(p){
+  const r=String(p.remaining==null?"":p.remaining);
+  if(p.remaining_pct_of_original==null || p.original_qty==null) return r;
+  const v=Number(p.remaining_pct_of_original);
+  return r+` <span class="muted" title="元 ${p.original_qty} 株の ${v.toFixed(2)}%">(元の${Math.round(v)}%)</span>`;
 }
 // 建玉の並び順キー：trade_id末尾の連番（＝約定順・大きいほど新しい）。
 // 実測(2026/9/4)で「trade_id連番順＝実約定seq順＝約定時刻順」が完全一致。
@@ -287,7 +306,7 @@ function rowHtmlOf(p,label){
     tag(label),
     "<b>"+(p.symbol||"")+"</b> <span class=\"muted\">"+(p.tf||"")+"</span>",
     p.direction==="short" ? "売建" : "買付",
-    String(p.remaining==null?"":p.remaining),
+    remHtml(p),
     money(p.entry_price),
     cur, ptime, upnl, uprate,
     bracketLive(p),
