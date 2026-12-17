@@ -77,6 +77,11 @@
   @media(max-width:520px){ .ptbl{font-size:12px;} .ptbl th,.ptbl td{padding:6px 7px;} }
   .bracket{display:grid;grid-template-columns:auto auto;gap:2px 22px;line-height:1.45;white-space:nowrap;font-size:13px;}
   .bracket .u{color:var(--label);font-style:italic;margin-left:3px;font-size:11px;}
+  /* POS_COLS_FIT_VIEW 2026-12-17（Zeek の画面で「374 (元の100%)$8.05」と残数量が取得価格に重なり、ONDS の T2「(34%)」が右端で切れた）：
+     保有銘柄の表だけ、残数量の割合を数字の下の行に小さく出し、損切／利確の欄は折り返してセルの中に収める。字は替えない。 */
+  .ptbl td.pc3 .muted{display:block;font-size:11px;line-height:1.3;margin-top:2px;white-space:nowrap;}
+  .ptbl td.pc9 .bracket{white-space:normal;}
+  .ptbl td.pc9 .bracket>span{min-width:0;overflow-wrap:break-word;}
   .muted{color:var(--label);}
   .tag{display:inline-block;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:700;white-space:nowrap;}
   /* 系統タグはセル内で中央揃え（新GSBT/Shadow FWの位置を揃える） */
