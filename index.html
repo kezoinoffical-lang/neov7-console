@@ -159,15 +159,16 @@
 <!-- ADD: ベンチマーク（対QQQ）区画。既存カードの直後に追加。データは render(d) 内の d.benchmark から。折りたたみ対応（初期は開）。 -->
 <details class="section fold" id="bm-section" open><summary class="head"><h2><span class="caret">▶</span>ベンチマーク（対 QQQ）</h2><span class="badge" id="bm-badge">受信待ち</span></summary><div class="body">
   <div class="kpis">
-    <div class="kpi"><div class="l">超過リターン（FW − QQQ）</div><div class="v muted" id="bm-excess">—</div></div>
+    <div class="kpi"><div class="l">超過リターン（各カードの総資産 − QQQ）</div><div class="v muted" id="bm-excess">—</div></div>
     <div class="kpi"><div class="l">ベータ（対QQQ連動度）</div><div class="v muted" id="bm-beta">—</div></div>
-    <div class="kpi"><div class="l">期間リターン（FW / QQQ）</div><div class="v muted" id="bm-rets" style="font-size:15px">—</div></div>
+    <div class="kpi"><div class="l">期間リターン（元手比・各カードの総資産 / QQQ）</div><div class="v muted" id="bm-rets" style="font-size:15px">—</div></div>
   </div>
   <div style="margin-top:12px;display:flex;align-items:center;gap:16px;font-size:12px;color:var(--label);flex-wrap:wrap">
-    <span><span style="display:inline-block;width:14px;height:3px;background:var(--accent);vertical-align:middle"></span> FW（資産推移）</span>
+    <span><span style="display:inline-block;width:14px;height:3px;background:var(--accent);vertical-align:middle"></span> <span id="bm-fwlabel">FW（資産推移）</span></span>
     <span><span style="display:inline-block;width:14px;height:3px;background:var(--label);vertical-align:middle"></span> QQQ</span>
-    <span style="margin-left:auto">初日=100に指数化</span>
+    <span style="margin-left:auto">起点（元手・期間初めのQQQ）=100</span>
   </div>
+  <div id="bm-note" style="margin-top:6px;font-size:12px;color:var(--label)"></div>
   <div id="bm-chart" style="margin-top:6px;overflow-x:auto"></div>
 </div></details>
 <!-- /ADD -->
@@ -667,33 +668,82 @@ let _lastBenchmark=null;
 // ADD: ベンチマーク描画（既存を変更せず追加）。d.benchmark を受けてタイル＋SVGチャートを更新
 function bmColor(v){ return (v>0) ? "#3fb950" : (v<0 ? "#f85149" : "var(--text)"); }
 function bmPct(v){ return (v==null||isNaN(v)) ? "—" : (v>0?"+":"")+Number(v).toFixed(2)+"%"; }
-function drawBenchmarkChart(series){
+// BENCH_HONEST_VIEW 2026-12-18：①同じ日付は最後の1点だけ ②点が20未満ならベータは「—」 ③FWがどの系統の値かを字で出す
+//   ④ベンチの FW 線が上のカードの総資産(新GSBT・Shadow)のどちらとも合わない時は FW 線を出さず「確認中」。期間リターン・超過は上のカードの総資産から出す。
+const BM_MIN_BETA_POINTS=20, BM_MATCH_PP=0.30;
+function bmDedup(series){
+  const m=new Map(); (Array.isArray(series)?series:[]).forEach(x=>{ if(x&&x.d!=null&&isFinite(Number(x.qqq))&&x.qqq!==null&&x.qqq!=="") m.set(String(x.d),x); });
+  return Array.from(m.values()).sort((a,b)=>String(a.d)<String(b.d)?-1:(String(a.d)>String(b.d)?1:0));
+}
+function cardEquity(positions, cash){
+  const c=(cash==null||cash==="")?null:Number(cash); if(c==null||!isFinite(c)) return null;
+  const arr=Array.isArray(positions)?positions:[]; let mv=0;
+  for(let i=0;i<arr.length;i++){ const p=arr[i]||{}; if(!hasValue(p)) return null;
+    let px=null; if(p.mark_available && p.current_price!=null) px=Number(p.current_price); else if(p.prev_close!=null) px=Number(p.prev_close);
+    const sh=Number(p.remaining); const en=(p.entry_price==null||p.entry_price==="")?null:Number(p.entry_price);
+    if(px==null||!isFinite(px)||!isFinite(sh)) return null;
+    mv+=(p.direction==="short" && en!=null && isFinite(en)) ? (2*en-px)*sh : px*sh; }
+  return c+mv;
+}
+function drawBenchmarkChart(series, showFw){
   const el=document.getElementById("bm-chart"); if(!el) return;
   if(!series || series.length<1){ el.innerHTML='<div class="muted" style="padding:8px;font-size:12px">データ準備中…</div>'; return; }
   const W=1100,H2=220,padL=44,padR=12,padT=12,padB=26,n=series.length;
-  const vals=[]; series.forEach(s=>{ vals.push(s.fw_idx,s.qqq_idx); });
+  const vals=[100]; series.forEach(s=>{ vals.push(s.qqq_idx); if(showFw) vals.push(s.fw_idx); });
   let mn=Math.min.apply(null,vals), mx=Math.max.apply(null,vals); if(mn===mx){mn-=1;mx+=1;}
-  const X=i=> padL + (n<=1?0:(W-padL-padR)*i/(n-1));
+  const X=i=> padL + (n<=1?(W-padL-padR)/2:(W-padL-padR)*i/(n-1));
   const Y=v=> padT + (H2-padT-padB)*(1-(v-mn)/(mx-mn));
   const path=k=> series.map((s,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(s[k]).toFixed(1)).join(" ");
+  const dots=(k,c)=> series.map((s,i)=>"<circle cx='"+X(i).toFixed(1)+"' cy='"+Y(s[k]).toFixed(1)+"' r='3' fill='"+c+"'/>").join("");
   let svg="<svg viewBox='0 0 "+W+" "+H2+"' width='100%' preserveAspectRatio='none' style='min-width:520px;display:block'>";
-  if(mn<=100&&100<=mx){ const y=Y(100).toFixed(1); svg+="<line x1='"+padL+"' y1='"+y+"' x2='"+(W-padR)+"' y2='"+y+"' stroke='#2a3350' stroke-dasharray='4 4'/>"; }
+  const y0=Y(100).toFixed(1); svg+="<line x1='"+padL+"' y1='"+y0+"' x2='"+(W-padR)+"' y2='"+y0+"' stroke='#2a3350' stroke-dasharray='4 4'/>";
   svg+="<text x='4' y='"+(padT+8)+"' fill='#9fabbd' font-size='10'>"+mx.toFixed(1)+"</text>";
   svg+="<text x='4' y='"+(H2-padB)+"' fill='#9fabbd' font-size='10'>"+mn.toFixed(1)+"</text>";
-  svg+="<path d='"+path("qqq_idx")+"' fill='none' stroke='#9fabbd' stroke-width='2'/>";
-  svg+="<path d='"+path("fw_idx")+"' fill='none' stroke='#5b9dff' stroke-width='2.5'/>";
+  svg+="<path d='"+path("qqq_idx")+"' fill='none' stroke='#9fabbd' stroke-width='2'/>"+dots("qqq_idx","#9fabbd");
+  if(showFw) svg+="<path d='"+path("fw_idx")+"' fill='none' stroke='#5b9dff' stroke-width='2.5'/>"+dots("fw_idx","#5b9dff");
   series.forEach((s,i)=>{ svg+="<text x='"+X(i).toFixed(1)+"' y='"+(H2-8)+"' fill='#9fabbd' font-size='10' text-anchor='middle'>"+String(s.d).slice(5)+"</text>"; });
   svg+="</svg>"; el.innerHTML=svg;
 }
-function renderBenchmark(b){
+let _lastBmShowFw=false;
+function renderBenchmark(b, eqs){
   const badge=document.getElementById("bm-badge");
   if(!b){ if(badge) badge.textContent="受信待ち"; return; }
-  _lastBenchmark=b;
-  const ex=document.getElementById("bm-excess"); if(ex){ ex.textContent=bmPct(b.excess_return_pct); ex.style.color=bmColor(b.excess_return_pct); ex.classList.remove("muted"); }
-  const be=document.getElementById("bm-beta"); if(be){ be.textContent=(b.beta==null?"—":Number(b.beta).toFixed(3)); be.classList.remove("muted"); }
-  const rt=document.getElementById("bm-rets"); if(rt){ rt.textContent="FW "+bmPct(b.fw_return_pct)+" / QQQ "+bmPct(b.qqq_return_pct); rt.classList.remove("muted"); }
-  if(badge) badge.textContent=(b.period_start||"")+" 〜 "+(b.period_end||"")+"（"+(b.n_days||0)+"日）";
-  drawBenchmarkChart(b.series||[]);
+  const raw=Array.isArray(b.series)?b.series:[];
+  const ser=bmDedup(raw);
+  const init=(b.initial_cash!=null&&b.initial_cash!==""&&isFinite(Number(b.initial_cash))&&Number(b.initial_cash)>0)?Number(b.initial_cash):null;   // 無ければ決め打ちせず確認中
+  const okQ=raw.filter(x=>x&&x.d!=null&&x.qqq!=null&&x.qqq!==""&&isFinite(Number(x.qqq))&&Number(x.qqq)>0);
+  const firstD=okQ.length?okQ.map(x=>String(x.d)).sort()[0]:null;
+  const q0f=okQ.find(x=>String(x.d)===firstD); const q0=q0f?Number(q0f.qqq):null;   // 期間初めの日の最初の QQQ（起点）
+  const fwOk=x=>init!=null && x.fw!=null && x.fw!=="" && isFinite(Number(x.fw));
+  const ser2=ser.map(x=>({d:x.d, fw:fwOk(x)?Number(x.fw):null, qqq:Number(x.qqq), fw_idx:fwOk(x)?Number(x.fw)/init*100:null, qqq_idx:(q0?Number(x.qqq)/q0*100:null)})).filter(x=>x.qqq_idx!=null);
+  _lastBenchmark={series:ser2};
+  const last=ser2.length?ser2[ser2.length-1]:null;
+  const qRet=(last&&q0)?(last.qqq/q0-1)*100:null;
+  const bFw=(last&&last.fw!=null)?(last.fw/init-1)*100:null;
+  const gR=(init!=null&&eqs&&eqs.g!=null)?(eqs.g/init-1)*100:null, sR=(init!=null&&eqs&&eqs.s!=null)?(eqs.s/init-1)*100:null;
+  // ③④ FW の線はどの系統か：送り元が名を付けていればそれ、無ければ上のカードの総資産と照らす
+  let fwName=null;
+  const fwAll=ser2.length>0 && ser2.every(x=>x.fw_idx!=null);
+  if(fwAll && b.fw_source) fwName=String(b.fw_source);
+  else if(fwAll && bFw!=null){ const mg=(gR!=null && Math.abs(bFw-gR)<=BM_MATCH_PP), ms=(sR!=null && Math.abs(bFw-sR)<=BM_MATCH_PP);
+    if(mg && !ms) fwName="新GSBT の総資産"; else if(ms && !mg) fwName="Shadow の総資産"; }   // 両方に近い時は決めずに確認中
+  const showFw=!!fwName; _lastBmShowFw=showFw;
+  const sgn=v=>(v==null||isNaN(v))?"—":bmPct(v);
+  const ex=document.getElementById("bm-excess");
+  if(ex){ const eg=(gR!=null&&qRet!=null)?gR-qRet:null, es2=(sR!=null&&qRet!=null)?sR-qRet:null;
+    ex.innerHTML="新GSBT <span style='color:"+bmColor(eg)+"'>"+sgn(eg)+"</span> / Shadow <span style='color:"+bmColor(es2)+"'>"+sgn(es2)+"</span>";
+    ex.style.color=""; ex.style.fontSize="15px"; ex.classList.remove("muted"); }
+  const be=document.getElementById("bm-beta");
+  if(be){ if(ser2.length<BM_MIN_BETA_POINTS || b.beta==null){ be.textContent = (ser2.length<BM_MIN_BETA_POINTS) ? ("—（点が "+ser2.length+"/"+BM_MIN_BETA_POINTS+"）") : "—"; be.classList.add("muted"); }
+    else { be.textContent=Number(b.beta).toFixed(3); be.classList.remove("muted"); } }
+  const rt=document.getElementById("bm-rets"); if(rt){ rt.textContent="新GSBT "+sgn(gR)+" / Shadow "+sgn(sR)+" / QQQ "+sgn(qRet); rt.classList.remove("muted"); }
+  const lb=document.getElementById("bm-fwlabel"); if(lb) lb.textContent = showFw ? ("FW＝"+fwName) : "FW（確認中・非表示）";
+  const nt=document.getElementById("bm-note");
+  if(nt){ nt.textContent = showFw ? ("FW の線＝"+fwName+"（ベンチの値 "+sgn(bFw)+"）。")
+      : ("確認中：ベンチの FW の値 "+sgn(bFw)+" は 新GSBT "+sgn(gR)+"・Shadow "+sgn(sR)+" のどちらとも合わないため、FW の線は出していません。数字は上のカードの総資産から出しています。");
+    nt.style.color = showFw ? "var(--label)" : "#d29922"; }
+  if(badge) badge.textContent=(ser2.length?ser2[0].d:"")+" 〜 "+(last?last.d:"")+"（"+ser2.length+"日）・ベンチ更新 "+fmtET(b.updated_at_utc);
+  drawBenchmarkChart(ser2, showFw);
 }
 // /ADD
 let _sigKey="", _tradeKey="";
@@ -732,7 +782,9 @@ function render(d){
     putValue("s", heldOnly(d.strategy && d.strategy.shadow ? d.strategy.shadow.live_positions : null), _sm ? _sm.cash : null);
     putWaits(d);
     // ADD: ベンチマーク（対QQQ）を反映（既存SSEに相乗り・追加接続なし）
-    renderBenchmark(d.benchmark);
+    renderBenchmark(d.benchmark, {
+      g: cardEquity(heldOnly(d.strategy && d.strategy.gsbt   ? d.strategy.gsbt.live_positions   : null), _gm ? _gm.cash : null),
+      s: cardEquity(heldOnly(d.strategy && d.strategy.shadow ? d.strategy.shadow.live_positions : null), _sm ? _sm.cash : null) });
     // /ADD
     // シグナル発火履歴を反映
     const srows = sigRows(d);
@@ -779,7 +831,7 @@ document.getElementById("pos-section").addEventListener("toggle", function(){
 });
 // ベンチマークを開いたとき直近データでチャートを描き直す（閉じている間に来た更新を反映）
 document.getElementById("bm-section").addEventListener("toggle", function(){
-  if(this.open){ try{ if(_lastBenchmark) drawBenchmarkChart(_lastBenchmark.series||[]); }catch(e){} }
+  if(this.open){ try{ if(_lastBenchmark) drawBenchmarkChart(_lastBenchmark.series||[], _lastBmShowFw); }catch(e){} }
 });
 // 決済理由＝詳細ボタン。押した時だけボタン近くに小窓表示。もう一度押す/外側クリックで閉じる
 (function(){
