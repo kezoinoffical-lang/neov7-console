@@ -66,9 +66,10 @@
   .ptbl th,.ptbl td{border:1px solid #4a5f78;padding:8px 10px;white-space:nowrap;vertical-align:top;text-align:left;}
   .ptbl th{background:#0b121c;color:#9fabbd;font-size:13px;font-weight:600;}
   .ptbl td{background:#0f1722;color:#e6edf3;}
-  .ptbl td.pc9{white-space:normal;}
+  .ptbl td.pc10{white-space:normal;}
   .ptbl td.pc0{text-align:center;}
-  .ptbl td.pc6{text-align:center;}
+  .ptbl td.pc5{text-align:center;}
+  .ptbl td.pc7{text-align:center;}
   .ptbl-empty{text-align:center;color:var(--label);padding:18px!important;}
   .ptbl-foot{display:flex;align-items:center;justify-content:space-between;padding:10px 6px 2px;font-size:12px;}
   .ptbl-pager{display:inline-flex;align-items:center;gap:8px;}
@@ -80,8 +81,8 @@
   /* POS_COLS_FIT_VIEW 2026-12-17（Zeek の画面で「374 (元の100%)$8.05」と残数量が取得価格に重なり、ONDS の T2「(34%)」が右端で切れた）：
      保有銘柄の表だけ、残数量の割合を数字の下の行に小さく出し、損切／利確の欄は折り返してセルの中に収める。字は替えない。 */
   .ptbl td.pc3 .muted{display:block;font-size:11px;line-height:1.3;margin-top:2px;white-space:nowrap;}
-  .ptbl td.pc9 .bracket{white-space:normal;}
-  .ptbl td.pc9 .bracket>span{min-width:0;overflow-wrap:break-word;}
+  .ptbl td.pc10 .bracket{white-space:normal;}
+  .ptbl td.pc10 .bracket>span{min-width:0;overflow-wrap:break-word;}
   .muted{color:var(--label);}
   .tag{display:inline-block;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:700;white-space:nowrap;}
   /* 系統タグはセル内で中央揃え（新GSBT/Shadow FWの位置を揃える） */
@@ -207,6 +208,7 @@ function bracketShadow(p){
   const b=[];
   if(p.tp1_state==="LIVE"||p.sl1_state==="LIVE") b.push(`<span style="${st}" title="1組目">ブラケット1　${p.tp1_qty??p.sl1_qty??""}株　利確 ${money(p.tp1)}　損切 ${money(p.sl1)}</span>`);
   if(p.tp2_state==="LIVE"||p.sl2_state==="LIVE") b.push(`<span style="${st}" title="T1 で利確した後に買い足した2組目">ブラケット2　${p.tp2_qty??p.sl2_qty??""}株　利確 ${money(p.tp2)}　追従損切 ${money(p.sl2)}</span>`);
+  if(shadowAddWait(p)) b.push(`<span style="${st}" title="T1 で決済済み。2組目の買い足しを待っている（台帳 ADD_PENDING）">T1 <b>済</b> ${money(p.tp1)}　ブラケット2　${p.tp2_qty??""}株 <span class="muted">買い足し待ち</span>（利確予定 ${money(p.tp2)}）</span>`);
   return b.length ? `<div class="bracket">${b.join("")}</div>` : DASH;
 }
 function bracketLive(p){
@@ -264,7 +266,19 @@ function rowOf(p,label){
   ];
 }
 // LEFT_LEG_DONE_VIEW 2026-12-17：残数量に「元の何%か」を添える（サイドカーの original_qty・remaining_pct_of_original。無ければ数だけ）
+// ENTRY_TIME_COL_VIEW 2026-12-18（Zeek が「価格時刻」を約定時刻と読み、左右 VCX が同時に買ったように見えた）：
+// 入った時刻（ET）の欄を足す。値はサイドカーの bar_entry_at_utc（台帳の入った分＝fill_minute_start の UTC）。無ければ —。
+function entryTimeHtml(p){
+  return p.bar_entry_at_utc ? fmtETnoSuffix(p.bar_entry_at_utc) : DASH;
+}
+// ADD_WAIT_VIEW 2026-12-18（右 MSTR が T1 決済の後 0株の行のまま残り、訳が分からない）：
+// 右で T1 が約定し、2組目（買い足し）がまだ出ていない間は「買い足し待ち」と出す。台帳は ADD_PENDING。
+function shadowAddWait(p){
+  return String(p.trade_id||"").startsWith("SHADOW") && p.remaining!=null && p.remaining!=="" && Number(p.remaining)===0
+    && (p.tp1_done===true || p.tp1_state==="FILLED") && p.tp2_state==="NOT_SUBMITTED";
+}
 function remHtml(p){
+  if(shadowAddWait(p)) return `0 <span class="muted" title="T1 で決済済み。2組目 ${p.tp2_qty??""}株の買い足しを待っている（台帳 ADD_PENDING）">(買い足し待ち)</span>`;
   const r=String(p.remaining==null?"":p.remaining);
   if(p.remaining_pct_of_original==null || p.original_qty==null) return r;
   const v=Number(p.remaining_pct_of_original);
@@ -313,6 +327,7 @@ function rowHtmlOf(p,label){
     p.direction==="short" ? "売建" : "買付",
     remHtml(p),
     money(p.entry_price),
+    entryTimeHtml(p),
     cur, ptime, upnl, uprate,
     bracketLive(p),
   ];
@@ -344,7 +359,7 @@ const td={background:"#0f1722",color:"#e6edf3",borderColor:"#4a5f78",verticalAli
 // ===== 保有銘柄テーブル＝素HTMLで自前管理（値だけ差し替え・再描画なし・ページ保持）=====
 const POS_COLS = [
   {name:"系統",w:130},{name:"銘柄",w:120},{name:"売買",w:76},{name:"残数量",w:87},
-  {name:"取得価格",w:101},{name:"現在値",w:101},{name:"価格時刻（ET）",w:168},
+  {name:"取得価格",w:101},{name:"入った時刻（ET）",w:150},{name:"現在値",w:101},{name:"価格時刻（ET）",w:168},
   {name:"含み損益",w:118},{name:"含み損益率",w:118},{name:"損切／利確",w:292},
 ];
 const POS_PAGE_LIMIT = 8;
@@ -391,14 +406,14 @@ function posPaint(){
   posRowsCache = rows;
   if(!sameStruct){ posStructKey=structKey; posPaint(); return; }
   // 同じ顔ぶれ＝現在表示中ページの値セルだけ書き換え。
-  // 対象＝残数量3／現在値5／価格時刻6／含み損益7／含み損益率8／損切・利確9。
+  // 対象＝残数量3／現在値6／価格時刻7／含み損益8／含み損益率9／損切・利確10（ENTRY_TIME_COL_VIEW 2026-12-18 で入った時刻5を足し1つずつずらした。5も書き換える）。
   // 2026-09-12 修正：残数量3と損切・利確9を追加。部分決済(T1/SL1約定)は trade_id が変わらず顔ぶれキーも同じため、
   // この経路を通る。従来は5〜8だけ更新していたので、残数量と株数の内訳が古いまま残り、含み損益だけ新しくなって表示が矛盾していた。
   const tb=document.getElementById("pos-tbody"); if(!tb) return;
   const start=posPage*POS_PAGE_LIMIT;
   const trs=tb.querySelectorAll("tr");
   trs.forEach((tr,idx)=>{ const r=posRowsCache[start+idx]; if(!r) return;
-    [3,5,6,7,8,9].forEach(ci=>{ const cell=tr.querySelector(".pc"+ci); if(cell && cell.innerHTML!==r[ci]) cell.innerHTML=r[ci]; });
+    [3,5,6,7,8,9,10].forEach(ci=>{ const cell=tr.querySelector(".pc"+ci); if(cell && cell.innerHTML!==r[ci]) cell.innerHTML=r[ci]; });
   });
 }
 posInit();
