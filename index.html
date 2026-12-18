@@ -770,6 +770,16 @@ function render(d){
     // 資金メトリクス（現金・実現損益・勝率・決済件数）を反映
     putMetrics("g", d.strategy && d.strategy.gsbt   ? d.strategy.gsbt.metrics   : null);
     putMetrics("s", d.strategy && d.strategy.shadow ? d.strategy.shadow.metrics : null);
+    // SHADOW_REALIZED_TP1_VIEW 2026-12-18：右の実現損益に、まだ決済していない建玉の T1 一部決済の益を足す（現金には入っているのに metrics.realized_pnl は全部決済した取引だけ＝VCX +157.21 が抜けていた）。表示だけ。
+    (function(sh){ const el=document.getElementById("s-realized"); if(!el||!sh||!sh.metrics||sh.metrics.realized_pnl==null) return;
+      let part=0, n=0; for(const p of (sh.live_positions||[])){ if(!p) continue;
+        if((p.tp1_done===true||p.tp1_state==="FILLED") && p.tp1!=null && p.tp1_qty!=null && p.remaining!=null && p.entry_price!=null){
+          const q=Number(p.tp1_qty)-Number(p.remaining); if(!(q>0)) continue;
+          part += (Number(p.tp1)-Number(p.entry_price))*q*(p.direction==="short"?-1:1); n++; } }
+      if(n===0) return;
+      const tot=Number(sh.metrics.realized_pnl)+part;
+      el.innerHTML="$"+tot.toFixed(2)+'<span class="u" style="font-size:12px;margin-left:6px">うちT1一部 $'+part.toFixed(2)+'・'+n+'件</span>';
+      el.title="全部決済した取引 $"+Number(sh.metrics.realized_pnl).toFixed(2)+" ＋ 保有中の T1 一部決済 $"+part.toFixed(2); })(d.strategy && d.strategy.shadow);
     // SHADOW_BRACKET_STATS_VIEW 2026-12-16：サイドカーの bracket_stats（記録 bracket_results.jsonl）から B1・B2 の勝率と件数
     (function(bs){ const f=(id,x)=>{ const el=document.getElementById(id); if(!el) return; if(!bs||!x){ el.className="v muted"; el.textContent="受信待ち"; return; } el.className="v"; el.title = x.count ? ("損益(手数料前) $"+Number(x.gross_pnl).toFixed(2)) : ""; el.innerHTML = x.count ? (Number(x.win_rate_pct).toFixed(2)+"%<span class=\"u\" style=\"font-size:12px;margin-left:6px\">"+x.wins+"勝"+x.losses+"敗・"+x.count+"件</span>") : "<span class=\"muted\">0件</span>"; }; f("s-b1", bs&&bs.b1); f("s-b2", bs&&bs.b2); })(d.strategy && d.strategy.shadow ? d.strategy.shadow.bracket_stats : null);
     // 含み損益カード＝各建玉のunrealized_pnlを合計（metricsに合計が無いため建玉から算出）
