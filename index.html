@@ -475,7 +475,7 @@ function tradeRowOf(t, label){
     orDash(money(t.exit_price)),
     H('<span style="color:'+pnlColor+'">'+money(t.net_pnl)+"</span>"),
     orDash(rate),
-    t.exit_ts ? fmtETnoSuffix(t.exit_ts) : H('<span class="muted">—</span>'),
+    t.exit_ts ? (t.exit_ts_src==="R1_CORRECTION" ? H(fmtETnoSuffix(t.exit_ts)+' <span class="muted" title="線に届いた1分の時刻に訂正（元の時刻 '+fmtETnoSuffix(t.close_written_utc)+'、決済価格・損益は同じ）">訂正</span>') : fmtETnoSuffix(t.exit_ts)) : H('<span class="muted">—</span>'),  // R1_EXIT_TS_MARK_VIEW
     H(btn),
   ];
 }
