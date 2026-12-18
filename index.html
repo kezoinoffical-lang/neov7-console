@@ -173,6 +173,7 @@
 <!-- /ADD -->
 <details class="section fold" id="sig-section"><summary class="head"><h2><span class="caret">▶</span>シグナル発火履歴</h2><span class="badge" id="sig-badge">受信待ち</span></summary><div class="body"><div id="signals"></div></div></details>
 <details class="section fold" id="pos-section" open><summary class="head"><h2><span class="caret">▶</span>保有銘柄</h2><span class="badge" id="pos-badge">受信待ち</span></summary><div class="body"><div id="positions"></div></div></details>
+<details class="section fold" id="wait-section" open style="display:none"><summary class="head"><h2><span class="caret">▶</span>買い足し待ち</h2><span class="badge" id="wait-badge"></span></summary><div class="body"><div id="waits"></div></div></details>
 <details class="section fold" id="trade-section"><summary class="head"><h2><span class="caret">▶</span>取引履歴</h2><span class="badge" id="trade-badge">受信待ち</span></summary><div class="body"><div id="trades"></div></div></details>
 <div class="section"><div class="head"><h2>詳細情報</h2></div><div class="body"><div class="empty" id="detail">接続待ち</div></div></div>
 <div id="rsn-pop"><div class="t">決済理由</div><div class="ja" id="rsn-ja"></div><div class="raw" id="rsn-raw"></div></div>
@@ -277,6 +278,36 @@ function shadowAddWait(p){
   return String(p.trade_id||"").startsWith("SHADOW") && p.remaining!=null && p.remaining!=="" && Number(p.remaining)===0
     && (p.tp1_done===true || p.tp1_state==="FILLED") && p.tp2_state==="NOT_SUBMITTED";
 }
+// HOLD_ZERO_SPLIT_VIEW 2026-12-18（Zeek「なんで保有株の欄に残0の銘柄があるんだよ」）：
+// 残0株の行は保有ではない。保有の表・保有件数・含み損益・建玉時価から外し、「買い足し待ち」欄に出す（台帳・サイドカーは不変、表示だけ）。
+function isZeroHold(p){ return !!p && p.remaining!=null && p.remaining!=="" && Number(p.remaining)===0; }
+function heldOnly(arr){ return (Array.isArray(arr)?arr:[]).filter(p=>!isZeroHold(p)); }
+function waitRowsHtml(d){
+  const one=(arr,label)=>(Array.isArray(arr)?arr:[]).filter(isZeroHold).map(p=>{
+    const w=shadowAddWait(p);
+    return "<tr>"+[
+      tag(label),
+      "<b>"+(p.symbol||"")+"</b> <span class=\"muted\">"+(p.tf||"")+"</span>",
+      p.direction==="short" ? "売建" : "買付",
+      (p.tp1_done===true||p.tp1_state==="FILLED") ? ("T1 <b>済</b> "+money(p.tp1)+(p.tp1_qty!=null?"　"+p.tp1_qty+"株":"")) : DASH,
+      w ? ((p.tp2_qty??"")+"株") : DASH,
+      w ? money(p.tp2) : DASH,
+      w ? (p.sl2!=null ? money(p.sl2) : '<span class="muted">買い足し後に決まる</span>') : DASH,
+      w ? '<span class="muted">買い足し待ち</span>' : '<span class="muted">残0株</span>',
+    ].map(c=>"<td>"+c+"</td>").join("")+"</tr>";
+  });
+  return one(d.strategy&&d.strategy.gsbt&&d.strategy.gsbt.live_positions,"新GSBT").concat(one(d.strategy&&d.strategy.shadow&&d.strategy.shadow.live_positions,"Shadow FW"));
+}
+function putWaits(d){
+  const sec=document.getElementById("wait-section"), box=document.getElementById("waits"); if(!sec||!box) return;
+  const rows=waitRowsHtml(d);
+  if(rows.length===0){ sec.style.display="none"; box.innerHTML=""; return; }
+  sec.style.display="";
+  const head=["系統","銘柄","売買","T1 済みの値","予定の株数","利確予定","追従損切","状態"].map(h=>"<th>"+h+"</th>").join("");
+  const html='<div class="ptbl-wrap"><table class="ptbl"><thead><tr>'+head+'</tr></thead><tbody>'+rows.join("")+'</tbody></table></div>';
+  if(box.innerHTML!==html) box.innerHTML=html;
+  const b=document.getElementById("wait-badge"); if(b) b.textContent=rows.length+"件 ・ 保有には数えない";
+}
 function remHtml(p){
   if(shadowAddWait(p)) return `0 <span class="muted" title="T1 で決済済み。2組目 ${p.tp2_qty??""}株の買い足しを待っている（台帳 ADD_PENDING）">(買い足し待ち)</span>`;
   const r=String(p.remaining==null?"":p.remaining);
@@ -295,8 +326,8 @@ function entryOrderKey(p){
 function byNewestEntry(a,b){ return entryOrderKey(b) - entryOrderKey(a); }
 function posRows(d){
   // 銘柄ごとに 新GSBT → Shadow FW の交互並び（同じ銘柄を上下ペアにして見比べやすくする）
-  const g=((d.strategy && d.strategy.gsbt   && d.strategy.gsbt.live_positions)   || []).slice().sort(byNewestEntry);
-  const s=((d.strategy && d.strategy.shadow && d.strategy.shadow.live_positions) || []).slice().sort(byNewestEntry);
+  const g=heldOnly(d.strategy && d.strategy.gsbt   && d.strategy.gsbt.live_positions).sort(byNewestEntry);
+  const s=heldOnly(d.strategy && d.strategy.shadow && d.strategy.shadow.live_positions).sort(byNewestEntry);
   const out=[];
   const n=Math.max(g.length, s.length);
   for(let i=0;i<n;i++){
@@ -334,8 +365,8 @@ function rowHtmlOf(p,label){
 }
 // 全行(交互並び)をHTML文字列配列で
 function posRowsHtml(d){
-  const g=((d.strategy && d.strategy.gsbt   && d.strategy.gsbt.live_positions)   || []).slice().sort(byNewestEntry);
-  const s=((d.strategy && d.strategy.shadow && d.strategy.shadow.live_positions) || []).slice().sort(byNewestEntry);
+  const g=heldOnly(d.strategy && d.strategy.gsbt   && d.strategy.gsbt.live_positions).sort(byNewestEntry);
+  const s=heldOnly(d.strategy && d.strategy.shadow && d.strategy.shadow.live_positions).sort(byNewestEntry);
   const out=[]; const n=Math.max(g.length, s.length);
   for(let i=0;i<n;i++){
     if(i<g.length) out.push(rowHtmlOf(g[i],"新GSBT"));
@@ -345,8 +376,8 @@ function posRowsHtml(d){
 }
 // 顔ぶれキー（系統+銘柄+時間足+trade_idの並び。これが変わった時だけ行を作り直す）
 function posStructOf(d){
-  const g=((d.strategy && d.strategy.gsbt   && d.strategy.gsbt.live_positions)   || []).slice().sort(byNewestEntry);
-  const s=((d.strategy && d.strategy.shadow && d.strategy.shadow.live_positions) || []).slice().sort(byNewestEntry);
+  const g=heldOnly(d.strategy && d.strategy.gsbt   && d.strategy.gsbt.live_positions).sort(byNewestEntry);
+  const s=heldOnly(d.strategy && d.strategy.shadow && d.strategy.shadow.live_positions).sort(byNewestEntry);
   const parts=[]; const n=Math.max(g.length, s.length);
   for(let i=0;i<n;i++){
     if(i<g.length){ const p=g[i]; parts.push("G|"+p.symbol+"|"+p.tf+"|"+(p.trade_id||"")); }
@@ -673,8 +704,9 @@ function render(d){
     // SESSION_LABEL: market_state(PRE/CORE/AFTER/OVERNIGHT/OFFLINE)をセッション名で表示・無ければfeed.stateにフォールバック
     const _MS={PRE:"プレマーケット",CORE:"コアマーケット",AFTER:"アフターマーケット",OVERNIGHT:"閉場",OFFLINE:"閉場",CLOSED:"閉場"};
     document.getElementById("market").textContent = _MS[d.market_state] || (fs==="CLOSED" ? "クローズ" : fs);
-    const gc = d.strategy&&d.strategy.gsbt ? (d.strategy.gsbt.position_count||0) : 0;
-    const sc = d.strategy&&d.strategy.shadow ? (d.strategy.shadow.position_count||0) : 0;
+    // HOLD_ZERO_SPLIT_VIEW：保有件数は残0株の行を数えない（サイドカーの position_count は台帳の建玉の数で、残0の買い足し待ちを含む）
+    const gc = heldOnly(d.strategy&&d.strategy.gsbt   ? d.strategy.gsbt.live_positions   : null).length;
+    const sc = heldOnly(d.strategy&&d.strategy.shadow ? d.strategy.shadow.live_positions : null).length;
     document.getElementById("sources").textContent = "新GSBT "+gc+" / Shadow "+sc;
     const marks = d.positions ? (d.positions.mark_available_total||0) : 0;
     const pEl=document.getElementById("price");
@@ -691,13 +723,14 @@ function render(d){
     // SHADOW_BRACKET_STATS_VIEW 2026-12-16：サイドカーの bracket_stats（記録 bracket_results.jsonl）から B1・B2 の勝率と件数
     (function(bs){ const f=(id,x)=>{ const el=document.getElementById(id); if(!el) return; if(!bs||!x){ el.className="v muted"; el.textContent="受信待ち"; return; } el.className="v"; el.title = x.count ? ("損益(手数料前) $"+Number(x.gross_pnl).toFixed(2)) : ""; el.innerHTML = x.count ? (Number(x.win_rate_pct).toFixed(2)+"%<span class=\"u\" style=\"font-size:12px;margin-left:6px\">"+x.wins+"勝"+x.losses+"敗・"+x.count+"件</span>") : "<span class=\"muted\">0件</span>"; }; f("s-b1", bs&&bs.b1); f("s-b2", bs&&bs.b2); })(d.strategy && d.strategy.shadow ? d.strategy.shadow.bracket_stats : null);
     // 含み損益カード＝各建玉のunrealized_pnlを合計（metricsに合計が無いため建玉から算出）
-    putUpnl("g", d.strategy && d.strategy.gsbt   ? d.strategy.gsbt.live_positions   : null);
-    putUpnl("s", d.strategy && d.strategy.shadow ? d.strategy.shadow.live_positions : null);
+    putUpnl("g", heldOnly(d.strategy && d.strategy.gsbt   ? d.strategy.gsbt.live_positions   : null));
+    putUpnl("s", heldOnly(d.strategy && d.strategy.shadow ? d.strategy.shadow.live_positions : null));
     // 建玉時価＋総資産（現金＋建玉時価）をタイトル行に反映
     var _gm = (d.strategy && d.strategy.gsbt   && d.strategy.gsbt.metrics)   ? d.strategy.gsbt.metrics   : null;
     var _sm = (d.strategy && d.strategy.shadow && d.strategy.shadow.metrics) ? d.strategy.shadow.metrics : null;
-    putValue("g", d.strategy && d.strategy.gsbt   ? d.strategy.gsbt.live_positions   : null, _gm ? _gm.cash : null);
-    putValue("s", d.strategy && d.strategy.shadow ? d.strategy.shadow.live_positions : null, _sm ? _sm.cash : null);
+    putValue("g", heldOnly(d.strategy && d.strategy.gsbt   ? d.strategy.gsbt.live_positions   : null), _gm ? _gm.cash : null);
+    putValue("s", heldOnly(d.strategy && d.strategy.shadow ? d.strategy.shadow.live_positions : null), _sm ? _sm.cash : null);
+    putWaits(d);
     // ADD: ベンチマーク（対QQQ）を反映（既存SSEに相乗り・追加接続なし）
     renderBenchmark(d.benchmark);
     // /ADD
